@@ -1,0 +1,87 @@
+version: "3.9"
+
+# ── Services ──────────────────────────────────────────────────────────────────
+services:
+
+  # ── AI Agent API ─────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: ai-agent-api
+    ports:
+      - "8000:8000"
+    environment:
+      # Load all settings from .env file. Copy .env.example → .env first.
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - DATABASE_URL=postgresql+asyncpg://agent:agent_password@postgres:5432/ai_agent
+      - REDIS_URL=redis://redis:6379/0
+      - APP_ENV=production
+      - LOG_FORMAT=json
+      - APP_DEBUG=false
+      - AGENT_MAX_ITERATIONS=${AGENT_MAX_ITERATIONS:-20}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/agent/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - ai-agent-net
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai-agent-postgres
+    environment:
+      POSTGRES_DB: ai_agent
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: agent_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"          # expose for local psql access
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent -d ai_agent"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - ai-agent-net
+
+  # ── Redis ─────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: ai-agent-redis
+    command: redis-server --appendonly yes  # enable persistence
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - ai-agent-net
+
+# ── Volumes (persistent data) ──────────────────────────────────────────────────
+volumes:
+  postgres_data:
+  redis_data:
+
+# ── Network ────────────────────────────────────────────────────────────────────
+networks:
+  ai-agent-net:
+    driver: bridge
